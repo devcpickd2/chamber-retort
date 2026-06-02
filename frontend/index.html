@@ -1,0 +1,1271 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RetortSys — Chamber Sterilization Monitor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+/* ─── RESET ─────────────────────────────────────────── */
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg0:#06080d;
+  --bg1:#0a0d15;
+  --bg2:#0e1420;
+  --bg3:#131b2b;
+  --bg4:#192237;
+  --accent:#e8ff47;      /* acid yellow — the one thing you'll remember */
+  --hot:#ff4d1a;
+  --hot2:#ff8c5a;
+  --cold:#3ecfff;
+  --ok:#39ff85;
+  --warn:#ffcc00;
+  --danger:#ff2d55;
+  --text:#dde6f5;
+  --text2:#6b82a0;
+  --text3:#2d3d55;
+  --mono:'Space Mono',monospace;
+  --sans:'Syne',sans-serif;
+  --border:rgba(62,207,255,0.1);
+  --border2:rgba(62,207,255,0.05);
+}
+html,body{background:var(--bg0);color:var(--text);font-family:var(--sans);min-height:100vh;overflow-x:hidden}
+input,select,button{font-family:var(--sans)}
+::-webkit-scrollbar{width:4px;height:4px}
+::-webkit-scrollbar-track{background:var(--bg1)}
+::-webkit-scrollbar-thumb{background:var(--text3);border-radius:2px}
+.mono{font-family:var(--mono)}
+
+/* ─── NOISE OVERLAY ──────────────────────────────────── */
+body::after{
+  content:'';position:fixed;inset:0;pointer-events:none;z-index:0;
+  background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+  opacity:.35;
+}
+
+/* ─── GRID LINES ─────────────────────────────────────── */
+body::before{
+  content:'';position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:
+    linear-gradient(rgba(62,207,255,0.018) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(62,207,255,0.018) 1px,transparent 1px);
+  background-size:60px 60px;
+}
+
+/* ─── HEADER ─────────────────────────────────────────── */
+.header{
+  position:sticky;top:0;z-index:300;
+  background:rgba(6,8,13,0.92);
+  backdrop-filter:blur(16px);
+  border-bottom:1px solid var(--border);
+  display:flex;align-items:center;justify-content:space-between;
+  padding:0 28px;height:60px;
+}
+.logo{display:flex;align-items:center;gap:14px}
+.logo-mark{
+  width:38px;height:38px;background:var(--accent);
+  clip-path:polygon(20% 0%,80% 0%,100% 50%,80% 100%,20% 100%,0% 50%);
+  display:flex;align-items:center;justify-content:center;
+  animation:logoPulse 4s ease-in-out infinite;
+}
+@keyframes logoPulse{0%,100%{filter:brightness(1) drop-shadow(0 0 8px rgba(232,255,71,0.4))}50%{filter:brightness(1.15) drop-shadow(0 0 20px rgba(232,255,71,0.7))}}
+.logo-mark svg{width:18px;height:18px}
+.logo-text{line-height:1.1}
+.logo-name{font-size:17px;font-weight:800;letter-spacing:.08em;color:#fff}
+.logo-sub{font-size:9px;color:var(--text2);letter-spacing:.25em;text-transform:uppercase}
+.h-center{display:flex;align-items:center;gap:20px}
+.live-badge{
+  display:flex;align-items:center;gap:8px;
+  border:1px solid rgba(57,255,133,0.3);
+  background:rgba(57,255,133,0.06);
+  padding:5px 14px;font-size:10px;font-weight:700;
+  letter-spacing:.2em;color:var(--ok);
+}
+.live-dot{width:7px;height:7px;background:var(--ok);border-radius:50%;animation:liveBlink 1.1s infinite}
+@keyframes liveBlink{0%,100%{opacity:1;box-shadow:0 0 8px var(--ok)}50%{opacity:.2;box-shadow:none}}
+.hclock{font-family:var(--mono);font-size:22px;font-weight:700;color:var(--cold);letter-spacing:.05em}
+.hdate{font-size:9px;color:var(--text2);letter-spacing:.15em;text-align:center;margin-top:2px}
+.h-right{display:flex;align-items:center;gap:10px}
+.db-badge{
+  display:flex;align-items:center;gap:8px;padding:6px 14px;
+  border:1px solid var(--border);font-size:10px;color:var(--text2);letter-spacing:.1em;
+}
+.db-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
+.db-dot.ok{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.db-dot.err{background:var(--danger);animation:liveBlink .8s infinite}
+.db-dot.demo{background:var(--warn);box-shadow:0 0 8px var(--warn)}
+.btn{
+  display:inline-flex;align-items:center;gap:7px;
+  padding:7px 16px;border:1px solid var(--border);
+  background:transparent;color:var(--text2);cursor:pointer;
+  font-size:10px;font-weight:700;letter-spacing:.15em;text-transform:uppercase;
+  transition:all .2s;font-family:var(--sans);
+}
+.btn:hover{border-color:var(--cold);color:var(--cold);background:rgba(62,207,255,0.05)}
+.btn.accent-btn{border-color:var(--accent);color:var(--accent);background:rgba(232,255,71,0.06)}
+.btn.accent-btn:hover{background:rgba(232,255,71,0.12)}
+.btn.green-btn{border-color:var(--ok);color:var(--ok);background:rgba(57,255,133,0.06)}
+.btn.green-btn:hover{background:rgba(57,255,133,0.12)}
+
+/* ─── PAGE ───────────────────────────────────────────── */
+.page{padding:20px 28px;display:flex;flex-direction:column;gap:24px;position:relative;z-index:1}
+
+/* ─── SECTION LABEL ──────────────────────────────────── */
+.section-label{
+  font-size:9px;letter-spacing:.35em;text-transform:uppercase;color:var(--accent);
+  display:flex;align-items:center;gap:12px;margin-bottom:14px;font-weight:700;
+}
+.section-label::after{content:'';flex:1;height:1px;background:linear-gradient(90deg,rgba(232,255,71,0.3),transparent)}
+
+/* ─── MACHINE GRID ───────────────────────────────────── */
+.machines-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+
+/* ─── MACHINE CARD ───────────────────────────────────── */
+.mcard{
+  background:var(--bg2);border:1px solid var(--border2);
+  position:relative;overflow:hidden;
+  transition:border-color .4s,box-shadow .4s;
+}
+/* top accent bar */
+.mcard::before{
+  content:'';position:absolute;top:0;left:0;right:0;height:2px;
+  background:var(--cold);transition:background .5s,box-shadow .5s;
+}
+.mcard.sterilizing::before,.mcard.heating::before{background:var(--hot);box-shadow:0 0 16px rgba(255,77,26,0.5)}
+.mcard.holding::before{background:var(--hot2);box-shadow:0 0 16px rgba(255,140,90,0.4)}
+.mcard.cooling::before{background:var(--cold)}
+.mcard.alarm::before{background:var(--danger);animation:alarmBar .5s infinite}
+@keyframes alarmBar{0%,100%{opacity:1}50%{opacity:0}}
+/* idle: subtle cold border */
+.mcard.sterilizing{border-color:rgba(255,77,26,0.35);box-shadow:0 0 30px rgba(255,77,26,0.08)}
+.mcard.holding{border-color:rgba(255,140,90,0.35);box-shadow:0 0 30px rgba(255,140,90,0.08)}
+.mcard.alarm{border-color:rgba(255,45,85,0.5);box-shadow:0 0 40px rgba(255,45,85,0.15);animation:alarmGlow 1.2s infinite}
+@keyframes alarmGlow{0%,100%{box-shadow:0 0 40px rgba(255,45,85,0.15)}50%{box-shadow:0 0 60px rgba(255,45,85,0.35)}}
+
+/* heat shimmer on active cards */
+.mcard.sterilizing::after,.mcard.holding::after{
+  content:'';position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(180deg,transparent 60%,rgba(255,77,26,0.03));
+  animation:shimmer 3s ease-in-out infinite;
+}
+@keyframes shimmer{0%,100%{opacity:0}50%{opacity:1}}
+
+.mcard-header{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:14px 16px 10px;
+  border-bottom:1px solid var(--border2);
+}
+.mcard-id{
+  display:flex;align-items:center;gap:10px;
+}
+.mcard-num{
+  width:32px;height:32px;border:1px solid var(--border);
+  display:flex;align-items:center;justify-content:center;
+  font-family:var(--mono);font-size:13px;font-weight:700;color:var(--text2);
+}
+.mcard-name{font-size:14px;font-weight:800;letter-spacing:.05em}
+.mcard-code{font-size:9px;color:var(--text2);letter-spacing:.2em;font-family:var(--mono);margin-top:2px}
+.mcard-badges{display:flex;flex-direction:column;align-items:flex-end;gap:5px}
+.status-pill{
+  font-size:9px;font-weight:700;letter-spacing:.2em;padding:3px 10px;
+  text-transform:uppercase;
+}
+.sp-idle{background:rgba(62,207,255,0.08);color:var(--cold);border:1px solid rgba(62,207,255,0.25)}
+.sp-heating{background:rgba(255,204,0,0.08);color:var(--warn);border:1px solid rgba(255,204,0,0.3)}
+.sp-sterilizing{background:rgba(255,77,26,0.12);color:var(--hot);border:1px solid rgba(255,77,26,0.4)}
+.sp-holding{background:rgba(255,140,90,0.12);color:var(--hot2);border:1px solid rgba(255,140,90,0.35)}
+.sp-cooling{background:rgba(62,207,255,0.08);color:var(--cold);border:1px solid rgba(62,207,255,0.25)}
+.sp-alarm{background:rgba(255,45,85,0.12);color:var(--danger);border:1px solid rgba(255,45,85,0.45);animation:liveBlink .8s infinite}
+.result-pill{
+  font-size:9px;font-weight:700;letter-spacing:.15em;padding:2px 9px;
+}
+.rp-ok{background:rgba(57,255,133,0.1);color:var(--ok);border:1px solid rgba(57,255,133,0.3)}
+.rp-fail{background:rgba(255,45,85,0.1);color:var(--danger);border:1px solid rgba(255,45,85,0.35)}
+
+/* ─── GAUGES ─────────────────────────────────────────── */
+.mcard-body{padding:14px 16px}
+.gauges{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.gauge{background:var(--bg3);padding:10px 12px;border:1px solid var(--border2);position:relative;overflow:hidden}
+.g-label{font-size:8px;letter-spacing:.25em;color:var(--text2);text-transform:uppercase;margin-bottom:5px}
+.g-val{font-family:var(--mono);font-size:30px;font-weight:700;line-height:1}
+.g-unit{font-size:10px;color:var(--text2);margin-top:2px;font-family:var(--mono)}
+.g-bar{height:2px;background:var(--bg4);margin-top:10px}
+.g-fill{height:100%;transition:width .8s ease,background .5s}
+.gauge.temp .g-val{color:var(--hot2)}
+.gauge.press .g-val{color:var(--cold)}
+/* scan line on active */
+.mcard.sterilizing .gauge::after,
+.mcard.holding .gauge::after{
+  content:'';position:absolute;left:0;right:0;height:40px;
+  background:linear-gradient(180deg,transparent,rgba(255,77,26,0.06),transparent);
+  animation:scanLine 2.5s linear infinite;
+}
+@keyframes scanLine{from{top:-40px}to{top:100%}}
+
+/* ─── HOLDING TIMER ──────────────────────────────────── */
+.hold-row{
+  display:flex;align-items:center;justify-content:space-between;
+  background:var(--bg3);border:1px solid var(--border2);
+  padding:8px 12px;margin-bottom:10px;
+}
+.hold-label{font-size:8px;letter-spacing:.2em;color:var(--text2);text-transform:uppercase}
+.hold-val{font-family:var(--mono);font-size:15px;font-weight:700;color:var(--warn)}
+.hold-cycle{font-family:var(--mono);font-size:10px;color:var(--text2)}
+
+/* ─── PROGRESS BAR ───────────────────────────────────── */
+.prog-section{margin-bottom:10px}
+.prog-meta{display:flex;justify-content:space-between;font-size:9px;color:var(--text2);margin-bottom:5px;letter-spacing:.1em}
+.prog-track{height:5px;background:var(--bg3);position:relative;overflow:hidden}
+.prog-fill{height:100%;transition:width .8s ease;position:relative}
+.prog-fill.heat{background:linear-gradient(90deg,var(--warn),var(--hot))}
+.prog-fill.hold{background:linear-gradient(90deg,var(--hot),var(--danger))}
+.prog-fill::after{content:'';position:absolute;right:0;top:-2px;bottom:-2px;width:2px;background:#fff;opacity:.7}
+
+/* ─── MINI CHART ─────────────────────────────────────── */
+.mini-chart-wrap{height:85px;position:relative;margin-top:8px}
+
+/* ─── ALARM MSG ──────────────────────────────────────── */
+.alarm-msg{
+  display:flex;align-items:center;gap:8px;margin-top:8px;
+  background:rgba(255,45,85,0.07);border-left:3px solid var(--danger);
+  padding:6px 10px;font-size:11px;color:var(--danger);
+}
+
+/* ─── ALERT PANEL ────────────────────────────────────── */
+.alert-wrap{background:var(--bg2);border:1px solid rgba(255,45,85,0.15);padding:16px 20px}
+.alerts-list{display:flex;flex-direction:column;gap:5px;max-height:220px;overflow-y:auto}
+.alert-item{
+  display:flex;align-items:flex-start;gap:12px;padding:8px 12px;
+  border-left:3px solid;font-size:12px;animation:alertIn .4s ease;
+}
+@keyframes alertIn{from{opacity:0;transform:translateX(-6px)}to{opacity:1;transform:none}}
+.alert-item.crit{border-color:var(--danger);background:rgba(255,45,85,0.05);color:var(--danger)}
+.alert-item.warn{border-color:var(--warn);background:rgba(255,204,0,0.04);color:var(--warn)}
+.alert-item.ok{border-color:var(--ok);background:rgba(57,255,133,0.04);color:var(--ok)}
+.alert-item.info{border-color:var(--cold);background:rgba(62,207,255,0.04);color:var(--cold)}
+.at-time{font-family:var(--mono);font-size:10px;opacity:.65;white-space:nowrap;flex-shrink:0;margin-top:1px}
+.at-icon{font-size:15px;flex-shrink:0;margin-top:1px}
+.at-text{flex:1;line-height:1.5}
+.at-machine{font-weight:700}
+
+/* ─── HISTORY PANEL ──────────────────────────────────── */
+.history-wrap{background:var(--bg2);border:1px solid var(--border);padding:22px}
+
+/* Tabs */
+.tabs{display:flex;gap:0;border-bottom:1px solid var(--border);margin-bottom:22px}
+.tab{
+  padding:9px 20px;background:none;border:none;border-bottom:2px solid transparent;
+  color:var(--text2);cursor:pointer;font-size:10px;font-weight:700;
+  letter-spacing:.15em;text-transform:uppercase;transition:all .2s;font-family:var(--sans);
+}
+.tab:hover{color:var(--text)}
+.tab.active{color:var(--accent);border-bottom-color:var(--accent)}
+.tab-pane{display:none}
+.tab-pane.active{display:block}
+
+/* Filter bar */
+.filter-bar{
+  display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;
+  padding-bottom:18px;border-bottom:1px solid var(--border2);margin-bottom:20px;
+}
+.fg{display:flex;flex-direction:column;gap:5px}
+.fg label{font-size:8px;letter-spacing:.2em;color:var(--text2);text-transform:uppercase}
+.fg select,.fg input[type=date],.fg input[type=time]{
+  background:var(--bg3);border:1px solid var(--border);color:var(--text);
+  padding:7px 12px;font-size:11px;font-family:var(--mono);outline:none;
+  appearance:none;-webkit-appearance:none;color-scheme:dark;cursor:pointer;
+  transition:border-color .2s;min-width:130px;
+}
+.fg select:focus,.fg input:focus{border-color:var(--cold)}
+
+/* Summary stats */
+.stats-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px}
+.stat-card{background:var(--bg3);border:1px solid var(--border2);padding:14px 16px}
+.stat-label{font-size:8px;letter-spacing:.2em;color:var(--text2);text-transform:uppercase;margin-bottom:7px}
+.stat-val{font-family:var(--mono);font-size:26px;font-weight:700}
+.stat-sub{font-size:9px;color:var(--text2);margin-top:4px;letter-spacing:.1em}
+
+/* ─── CHART SECTIONS ─────────────────────────────────── */
+.chart-card{background:var(--bg3);border:1px solid var(--border2);padding:16px;margin-bottom:14px}
+.chart-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:8px}
+.chart-title-text{font-size:9px;letter-spacing:.25em;text-transform:uppercase;color:var(--cold);font-weight:700}
+.legend{display:flex;gap:14px;flex-wrap:wrap}
+.leg-item{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--text2)}
+.leg-dot{width:10px;height:3px;border-radius:1px}
+.chart-wrap{position:relative}
+
+/* ─── STERIL LOG ─────────────────────────────────────── */
+.steril-log{display:flex;flex-direction:column;gap:6px;max-height:320px;overflow-y:auto}
+.log-row{
+  display:grid;grid-template-columns:auto 90px 1fr auto auto;
+  gap:12px;align-items:center;
+  background:var(--bg3);border:1px solid var(--border2);
+  padding:9px 14px;font-size:11px;transition:background .2s;
+}
+.log-row:hover{background:var(--bg4)}
+.log-time{font-family:var(--mono);color:var(--text2);font-size:10px}
+.log-machine{font-weight:700;font-size:10px;letter-spacing:.15em}
+.log-meta{color:var(--text);line-height:1.5}
+.log-dur{font-family:var(--mono);color:var(--warn);font-size:11px}
+.badge{display:inline-block;padding:2px 8px;font-size:9px;font-weight:700;letter-spacing:.1em}
+.b-ok{background:rgba(57,255,133,0.1);color:var(--ok);border:1px solid rgba(57,255,133,0.3)}
+.b-fail{background:rgba(255,45,85,0.1);color:var(--danger);border:1px solid rgba(255,45,85,0.3)}
+.b-warn{background:rgba(255,204,0,0.1);color:var(--warn);border:1px solid rgba(255,204,0,0.3)}
+.b-info{background:rgba(62,207,255,0.1);color:var(--cold);border:1px solid rgba(62,207,255,0.3)}
+.b-hold{background:rgba(255,77,26,0.1);color:var(--hot);border:1px solid rgba(255,77,26,0.3)}
+
+/* ─── TABLE ──────────────────────────────────────────── */
+.tbl-wrap{overflow-x:auto;max-height:460px;overflow-y:auto}
+.data-tbl{width:100%;border-collapse:collapse;font-size:11px;min-width:780px}
+.data-tbl th{
+  text-align:left;padding:8px 12px;position:sticky;top:0;
+  font-size:8px;letter-spacing:.2em;color:var(--text2);text-transform:uppercase;
+  background:var(--bg3);border-bottom:1px solid var(--border);white-space:nowrap;
+}
+.data-tbl td{padding:8px 12px;border-bottom:1px solid var(--border2);vertical-align:middle;font-family:var(--mono);color:var(--text2)}
+.data-tbl tr:hover td{background:var(--bg4)}
+.data-tbl tr.hl td{background:rgba(255,77,26,0.03)}
+.tbl-foot{display:flex;justify-content:space-between;align-items:center;margin-top:12px}
+.tbl-info{font-size:10px;color:var(--text2);font-family:var(--mono);letter-spacing:.1em}
+
+/* ─── MODAL ──────────────────────────────────────────── */
+.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,0.8);z-index:500;display:none;align-items:center;justify-content:center}
+.modal-overlay.open{display:flex}
+.modal{background:var(--bg2);border:1px solid var(--border);padding:28px;min-width:360px;max-width:500px;width:90%;animation:mIn .25s ease}
+@keyframes mIn{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
+.modal-title{font-size:13px;font-weight:800;letter-spacing:.1em;color:var(--accent);margin-bottom:18px}
+.modal-field{display:flex;flex-direction:column;gap:5px;margin-bottom:14px}
+.modal-field label{font-size:8px;letter-spacing:.2em;color:var(--text2);text-transform:uppercase}
+.modal-field input{
+  background:var(--bg3);border:1px solid var(--border);color:var(--text);
+  padding:9px 12px;font-size:12px;font-family:var(--mono);outline:none;width:100%;
+  transition:border-color .2s;
+}
+.modal-field input:focus{border-color:var(--cold)}
+.modal-note{
+  background:var(--bg3);border:1px solid var(--border2);padding:12px;
+  font-size:10px;color:var(--text2);line-height:1.8;margin-bottom:16px;letter-spacing:.03em;
+}
+.modal-note strong{color:var(--accent)}
+.modal-foot{display:flex;justify-content:flex-end;gap:8px}
+
+/* ─── RESPONSIVE ─────────────────────────────────────── */
+@media(max-width:960px){
+  .machines-grid{grid-template-columns:1fr}
+  .stats-grid{grid-template-columns:repeat(2,1fr)}
+  .filter-bar{flex-direction:column;align-items:stretch}
+  .page{padding:14px 16px}
+  .header{padding:0 16px}
+}
+</style>
+</head>
+<body>
+
+<!-- ═══════════════ HEADER ═══════════════ -->
+<header class="header">
+  <div class="logo">
+    <div class="logo-mark">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.5" stroke-linecap="round">
+        <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10 10-4.5 10-10S17.5 2 12 2"/>
+        <path d="M12 8v4l3 3"/>
+        <circle cx="12" cy="12" r="1" fill="#000"/>
+      </svg>
+    </div>
+    <div class="logo-text">
+      <div class="logo-name">RETORT<span style="color:var(--accent)">SYS</span></div>
+      <div class="logo-sub">Chamber Sterilization Monitor</div>
+    </div>
+  </div>
+  <div class="h-center">
+    <div class="live-badge"><div class="live-dot"></div>LIVE</div>
+    <div style="text-align:center">
+      <div class="hclock mono" id="hclk">--:--:--</div>
+      <div class="hdate" id="hdate">—</div>
+    </div>
+  </div>
+  <div class="h-right">
+    <div class="db-badge" id="dbBadge">
+      <div class="db-dot demo" id="dbDot"></div>
+      <span id="dbLabel">Mode Demo</span>
+    </div>
+    <button class="btn accent-btn" onclick="openSettings()">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      Konfigurasi
+    </button>
+  </div>
+</header>
+
+<div class="page">
+
+  <!-- ═══════════════ MESIN REALTIME ═══════════════ -->
+  <div>
+    <div class="section-label">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+      REALTIME CHAMBER MONITORING
+    </div>
+    <div class="machines-grid" id="machinesGrid"></div>
+  </div>
+
+  <!-- ═══════════════ ALERT PANEL ═══════════════ -->
+  <div>
+    <div class="section-label">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+      SISTEM ALERT &amp; NOTIFIKASI
+    </div>
+    <div class="alert-wrap">
+      <div class="alerts-list" id="alertsList">
+        <div class="alert-item info">
+          <span class="at-icon">ℹ</span>
+          <span class="at-time" id="startTimeTxt">--:--:--</span>
+          <span class="at-text">Sistem monitoring aktif — menunggu data sensor…</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════ HISTORY & ANALYTICS ═══════════════ -->
+  <div>
+    <div class="section-label">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+      HISTORY &amp; ANALYTICS
+    </div>
+    <div class="history-wrap">
+
+      <!-- Tabs -->
+      <div class="tabs">
+        <button class="tab active" onclick="switchTab('trend',this)">Trend Suhu &amp; Tekanan</button>
+        <button class="tab" onclick="switchTab('log',this)">Log Sterilisasi</button>
+        <button class="tab" onclick="switchTab('table',this)">Data Tabel</button>
+      </div>
+
+      <!-- Filter bar -->
+      <div class="filter-bar">
+        <div class="fg">
+          <label>Chamber</label>
+          <select id="fChamber">
+            <option value="all">Semua Chamber</option>
+            <option value="1">Chamber 1</option>
+            <option value="2">Chamber 2</option>
+            <option value="3">Chamber 3</option>
+          </select>
+        </div>
+        <div class="fg">
+          <label>Dari Tanggal</label>
+          <input type="date" id="fDateFrom">
+        </div>
+        <div class="fg">
+          <label>Sampai Tanggal</label>
+          <input type="date" id="fDateTo">
+        </div>
+        <div class="fg">
+          <label>Dari Jam</label>
+          <input type="time" id="fTimeFrom" value="00:00">
+        </div>
+        <div class="fg">
+          <label>Sampai Jam</label>
+          <input type="time" id="fTimeTo" value="23:59">
+        </div>
+        <div class="fg">
+          <label>Status</label>
+          <select id="fStatus">
+            <option value="all">Semua Status</option>
+            <option value="sterilizing">Sterilisasi / Holding</option>
+            <option value="heating">Heating</option>
+            <option value="cooling">Cooling</option>
+            <option value="idle">Idle</option>
+          </select>
+        </div>
+        <button class="btn" style="border-color:var(--cold);color:var(--cold)" onclick="loadHistory()">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+          Filter
+        </button>
+        <button class="btn" onclick="resetFilter()">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.7"/></svg>
+          Reset
+        </button>
+        <button class="btn green-btn" onclick="exportExcel()">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Export Excel
+        </button>
+      </div>
+
+      <!-- Summary stats -->
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">Total Cycle</div>
+          <div class="stat-val mono" id="statCycle" style="color:var(--text)">0</div>
+          <div class="stat-sub">dalam periode filter</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Sterilisasi Berhasil</div>
+          <div class="stat-val mono" id="statOk" style="color:var(--ok)">0</div>
+          <div class="stat-sub">119°C / 16 mnt holding</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Tidak Tercapai</div>
+          <div class="stat-val mono" id="statFail" style="color:var(--danger)">0</div>
+          <div class="stat-sub">holding kurang / suhu drop</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Avg Holding Temp</div>
+          <div class="stat-val mono" id="statAvgT" style="color:var(--hot2)">—</div>
+          <div class="stat-sub">°C rata-rata saat holding</div>
+        </div>
+      </div>
+
+      <!-- TAB: TREND -->
+      <div class="tab-pane active" id="tab-trend">
+        <div class="chart-card">
+          <div class="chart-head">
+            <span class="chart-title-text">● TREND SUHU (°C)</span>
+            <div class="legend">
+              <div class="leg-item"><div class="leg-dot" style="background:#ff4d1a"></div>Chamber 1</div>
+              <div class="leg-item"><div class="leg-dot" style="background:#3ecfff"></div>Chamber 2</div>
+              <div class="leg-item"><div class="leg-dot" style="background:#39ff85"></div>Chamber 3</div>
+              <div class="leg-item"><div class="leg-dot" style="background:rgba(232,255,71,0.5);border:1px dashed rgba(232,255,71,0.6)"></div>Target 119°C</div>
+            </div>
+          </div>
+          <div class="chart-wrap" style="height:270px"><canvas id="tempChart"></canvas></div>
+        </div>
+        <div class="chart-card">
+          <div class="chart-head">
+            <span class="chart-title-text">● TREND TEKANAN (bar)</span>
+            <div class="legend">
+              <div class="leg-item"><div class="leg-dot" style="background:#ff4d1a"></div>Chamber 1</div>
+              <div class="leg-item"><div class="leg-dot" style="background:#3ecfff"></div>Chamber 2</div>
+              <div class="leg-item"><div class="leg-dot" style="background:#39ff85"></div>Chamber 3</div>
+            </div>
+          </div>
+          <div class="chart-wrap" style="height:210px"><canvas id="pressChart"></canvas></div>
+        </div>
+      </div>
+
+      <!-- TAB: STERIL LOG -->
+      <div class="tab-pane" id="tab-log">
+        <div class="steril-log" id="sterilLog">
+          <div style="text-align:center;padding:28px;color:var(--text2);font-size:11px;letter-spacing:.1em">Belum ada log sterilisasi dalam sesi ini…</div>
+        </div>
+      </div>
+
+      <!-- TAB: DATA TABLE -->
+      <div class="tab-pane" id="tab-table">
+        <div class="tbl-wrap">
+          <table class="data-tbl" id="mainTbl">
+            <thead>
+              <tr>
+                <th>#</th><th>Waktu</th><th>Chamber</th><th>Suhu °C</th>
+                <th>Tekanan bar</th><th>Status</th><th>Holding Time</th>
+                <th>Target Suhu</th><th>Target Hold</th><th>Hasil</th>
+              </tr>
+            </thead>
+            <tbody id="tblBody">
+              <tr><td colspan="10" style="text-align:center;color:var(--text2);padding:28px;font-family:var(--sans);letter-spacing:.1em">Klik Filter untuk memuat data…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="tbl-foot">
+          <span class="tbl-info" id="tblInfo">0 baris</span>
+          <button class="btn green-btn" onclick="exportExcel()">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Export Excel
+          </button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════ SETTINGS MODAL ═══════════════ -->
+<div class="modal-overlay" id="modalOverlay">
+  <div class="modal">
+    <div class="modal-title">⚙ KONFIGURASI KONEKSI DATABASE</div>
+    <div class="modal-field">
+      <label>API Endpoint URL</label>
+      <input type="text" id="cfgApi" placeholder="http://IP-SERVER/retort-api/api.php">
+    </div>
+    <div class="modal-field">
+      <label>Interval Refresh (detik)</label>
+      <input type="number" id="cfgInterval" value="5" min="2" max="60">
+    </div>
+    <div class="modal-note">
+      <strong>Mode Demo Aktif</strong><br>
+      Dashboard berjalan dengan data simulasi realtime.<br>
+      Masukkan URL endpoint PHP Anda untuk koneksi ke MySQL.<br>
+      Contoh: <span style="color:var(--cold);font-family:var(--mono)">http://192.168.1.10/retort-api/api.php</span>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" onclick="closeModal()">Batal</button>
+      <button class="btn accent-btn" onclick="saveConfig()">Simpan &amp; Terapkan</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ══════════════════════════════════════════════════════
+   CONFIG
+══════════════════════════════════════════════════════ */
+const CFG = {
+  API_URL:    '',
+  INTERVAL:   5000,
+  TARGET_TEMP:   119,
+  HOLD_MINUTES:  16,
+  TEMP_TOLERANCE: 1,
+  START_TEMP:    50,
+  MAX_TEMP:     122,
+};
+
+/* ══════════════════════════════════════════════════════
+   MACHINES DEFINITION
+══════════════════════════════════════════════════════ */
+const MACHINES = [
+  { id:1, name:'Chamber 1', code:'CH-01', color:'#ff4d1a' },
+  { id:2, name:'Chamber 2', code:'CH-02', color:'#3ecfff' },
+  { id:3, name:'Chamber 3', code:'CH-03', color:'#39ff85' },
+];
+
+/* ══════════════════════════════════════════════════════
+   STATE
+══════════════════════════════════════════════════════ */
+let state = MACHINES.map(m => ({
+  ...m,
+  temp:26, press:0,
+  status:'idle',
+  holdStart:null, holdElapsed:0,
+  achieved:false, failed:false,
+  cycleStart:null, tempPeak:0,
+  tempHist:[], pressHist:[], timeHist:[],
+  miniChart:null,
+}));
+
+let alertLog  = [];
+let histData  = [];
+let sterilLog = [];
+let demoTicks = [0, 180, 390];
+let pollTimer;
+
+/* ══════════════════════════════════════════════════════
+   CLOCK
+══════════════════════════════════════════════════════ */
+function updateClock() {
+  const n = new Date();
+  document.getElementById('hclk').textContent = n.toTimeString().slice(0,8);
+  document.getElementById('hdate').textContent = n.toLocaleDateString('id-ID',{weekday:'short',day:'2-digit',month:'short',year:'numeric'});
+  document.getElementById('startTimeTxt').textContent = n.toTimeString().slice(0,8);
+}
+setInterval(updateClock, 1000); updateClock();
+
+/* ══════════════════════════════════════════════════════
+   RENDER MACHINE CARDS
+══════════════════════════════════════════════════════ */
+function renderCards() {
+  document.getElementById('machinesGrid').innerHTML = MACHINES.map(m=>`
+    <div class="mcard idle" id="mc_${m.id}">
+      <div class="mcard-header">
+        <div class="mcard-id">
+          <div class="mcard-num">${m.id}</div>
+          <div>
+            <div class="mcard-name" style="color:${m.color}">${m.name}</div>
+            <div class="mcard-code">${m.code} · AUTOCLAVE/RETORT</div>
+          </div>
+        </div>
+        <div class="mcard-badges">
+          <div class="status-pill sp-idle" id="sp_${m.id}">IDLE</div>
+          <div class="result-pill" id="rp_${m.id}" style="display:none"></div>
+        </div>
+      </div>
+      <div class="mcard-body">
+        <div class="gauges">
+          <div class="gauge temp">
+            <div class="g-label">Suhu</div>
+            <div class="g-val mono" id="gt_${m.id}">—</div>
+            <div class="g-unit">°C</div>
+            <div class="g-bar"><div class="g-fill" id="gtb_${m.id}" style="width:0%;background:var(--cold)"></div></div>
+          </div>
+          <div class="gauge press">
+            <div class="g-label">Tekanan</div>
+            <div class="g-val mono" id="gp_${m.id}">—</div>
+            <div class="g-unit">bar</div>
+            <div class="g-bar"><div class="g-fill" id="gpb_${m.id}" style="width:0%;background:var(--cold)"></div></div>
+          </div>
+        </div>
+        <div class="hold-row">
+          <div>
+            <div class="hold-label">Holding Timer</div>
+            <div class="hold-val mono" id="ht_${m.id}">00:00 / 16:00</div>
+          </div>
+          <div style="text-align:right">
+            <div class="hold-label">Cycle Elapsed</div>
+            <div class="hold-cycle mono" id="hc_${m.id}">—</div>
+          </div>
+        </div>
+        <div class="prog-section">
+          <div class="prog-meta">
+            <span id="plab_${m.id}">Heating Progress</span>
+            <span id="ppct_${m.id}">0%</span>
+          </div>
+          <div class="prog-track"><div class="prog-fill heat" id="pbar_${m.id}" style="width:0%"></div></div>
+        </div>
+        <div class="mini-chart-wrap"><canvas id="mc_chart_${m.id}"></canvas></div>
+        <div id="alarm_${m.id}" style="display:none"></div>
+      </div>
+    </div>`).join('');
+}
+
+/* ══════════════════════════════════════════════════════
+   MINI CHARTS
+══════════════════════════════════════════════════════ */
+function initMiniCharts() {
+  MACHINES.forEach(m => {
+    const ctx = document.getElementById(`mc_chart_${m.id}`).getContext('2d');
+    state[m.id-1].miniChart = new Chart(ctx, {
+      type:'line',
+      data:{
+        labels:[],
+        datasets:[
+          { data:[], borderColor:m.color, borderWidth:1.5, pointRadius:0, tension:.4, fill:true, backgroundColor:hexA(m.color,.07) },
+          { data:[], borderColor:'rgba(232,255,71,0.3)', borderWidth:1, pointRadius:0, borderDash:[5,4] }
+        ]
+      },
+      options:{
+        responsive:true, maintainAspectRatio:false, animation:{duration:0},
+        plugins:{legend:{display:false}},
+        scales:{
+          x:{display:false},
+          y:{min:0,max:140, ticks:{color:'#2d3d55',font:{size:9}}, grid:{color:'rgba(255,255,255,0.03)'}}
+        }
+      }
+    });
+  });
+}
+
+function hexA(hex, a) {
+  const r=parseInt(hex.slice(1,3),16),g=parseInt(hex.slice(3,5),16),b=parseInt(hex.slice(5,7),16);
+  return `rgba(${r},${g},${b},${a})`;
+}
+
+/* ══════════════════════════════════════════════════════
+   UPDATE MACHINE DISPLAY
+══════════════════════════════════════════════════════ */
+const SCLASS = {idle:'sp-idle',heating:'sp-heating',sterilizing:'sp-sterilizing',holding:'sp-holding',cooling:'sp-cooling',alarm:'sp-alarm'};
+const SLABEL = {idle:'IDLE',heating:'HEATING',sterilizing:'STERILIZING',holding:'HOLDING',cooling:'COOLING',alarm:'ALARM'};
+const CCLASS  = {idle:'idle',heating:'sterilizing',sterilizing:'sterilizing',holding:'holding',cooling:'cooling',alarm:'alarm'};
+
+function updateMachine(ms, d) {
+  const id  = ms.id, temp = d.temp, press = d.press;
+
+  // ── Derive status ──────────────────────────
+  let status = ms.status;
+  if (temp <= CFG.START_TEMP) {
+    status = (ms.status !== 'idle' && temp > 28) ? 'cooling' : 'idle';
+  } else if (temp < CFG.TARGET_TEMP - CFG.TEMP_TOLERANCE) {
+    status = ms.status === 'cooling' ? 'cooling' : 'heating';
+  } else {
+    status = 'holding';
+  }
+
+  // ── Holding timer ──────────────────────────
+  const targetSec = CFG.HOLD_MINUTES * 60;
+  if (status === 'holding') {
+    if (!ms.holdStart) {
+      ms.holdStart = Date.now();
+      if (!ms.cycleStart) ms.cycleStart = Date.now();
+      pushAlert('info', id, `${ms.name} mencapai ${temp.toFixed(1)}°C — Holding dimulai`);
+    }
+    ms.holdElapsed = Math.floor((Date.now() - ms.holdStart) / 1000);
+    const mm = pad(Math.floor(ms.holdElapsed/60)), ss = pad(ms.holdElapsed%60);
+    set(`ht_${id}`, `${mm}:${ss} / ${pad(CFG.HOLD_MINUTES)}:00`);
+    const hpct = Math.min((ms.holdElapsed/targetSec)*100,100);
+    setBar(`pbar_${id}`, hpct, 'hold'); setPct(`ppct_${id}`,hpct);
+    set(`plab_${id}`,'Holding Progress');
+    if (ms.holdElapsed >= targetSec && !ms.achieved) {
+      ms.achieved = true; ms.failed = false;
+      pushAlert('ok', id, `✓ ${ms.name} — STERILISASI BERHASIL! 16 mnt @ ${temp.toFixed(1)}°C`);
+      logCycle(ms, temp, press, true);
+    }
+  } else if (status === 'heating') {
+    if (!ms.cycleStart) ms.cycleStart = Date.now();
+    if (ms.holdStart && !ms.achieved && ms.holdElapsed < targetSec) {
+      ms.failed = true;
+      pushAlert('crit', id, `✗ ${ms.name} — STERILISASI GAGAL! Holding hanya ${pad(Math.floor(ms.holdElapsed/60))}:${pad(ms.holdElapsed%60)} mnt`);
+      logCycle(ms, temp, press, false);
+    }
+    ms.holdStart = null; ms.holdElapsed = 0; ms.achieved = false; ms.failed = false;
+    const hpct = Math.min(((temp - CFG.START_TEMP)/(CFG.TARGET_TEMP - CFG.START_TEMP))*100,100);
+    setBar(`pbar_${id}`, hpct, 'heat'); setPct(`ppct_${id}`,hpct);
+    set(`plab_${id}`,'Heating Progress');
+    set(`ht_${id}`,`00:00 / ${pad(CFG.HOLD_MINUTES)}:00`);
+  } else if (status === 'cooling' || status === 'idle') {
+    if (ms.holdStart && !ms.achieved && ms.holdElapsed < targetSec) {
+      ms.failed = true;
+      pushAlert('crit', id, `✗ ${ms.name} — Proses berhenti, suhu turun ke ${temp.toFixed(1)}°C`);
+      logCycle(ms, temp, press, false);
+    }
+    if (status === 'idle') {
+      ms.holdStart=null; ms.holdElapsed=0; ms.cycleStart=null;
+      ms.achieved=false; ms.failed=false; ms.tempPeak=0;
+    }
+    setBar(`pbar_${id}`,0,'heat'); setPct(`ppct_${id}`,0);
+    set(`ht_${id}`,`00:00 / ${pad(CFG.HOLD_MINUTES)}:00`);
+    set(`plab_${id}`,status==='cooling'?'Cooling…':'Heating Progress');
+  }
+
+  // ── Alarm ──────────────────────────────────
+  if (temp > CFG.MAX_TEMP) {
+    status = 'alarm';
+    el(`alarm_${id}`).style.display = 'block';
+    el(`alarm_${id}`).innerHTML = `<div class="alarm-msg">⚠ SUHU MELEBIHI BATAS: ${temp.toFixed(1)}°C > ${CFG.MAX_TEMP}°C</div>`;
+    pushAlert('crit', id, `🔴 ALARM: ${ms.name} suhu ${temp.toFixed(1)}°C melebihi batas aman!`);
+  } else {
+    el(`alarm_${id}`).style.display = 'none';
+  }
+
+  ms.status = status;
+  ms.tempPeak = Math.max(ms.tempPeak||0, temp);
+
+  // ── UI Updates ─────────────────────────────
+  el(`mc_${id}`).className = 'mcard ' + (CCLASS[status]||'idle');
+  const sp = el(`sp_${id}`);
+  sp.className = 'status-pill ' + (SCLASS[status]||'sp-idle');
+  sp.textContent = SLABEL[status]||status;
+
+  const rp = el(`rp_${id}`);
+  if (ms.achieved) {
+    rp.style.display='inline-block'; rp.className='result-pill rp-ok'; rp.textContent='✓ TERCAPAI';
+  } else if (ms.failed) {
+    rp.style.display='inline-block'; rp.className='result-pill rp-fail'; rp.textContent='✗ TIDAK TERCAPAI';
+  } else { rp.style.display='none'; }
+
+  set(`gt_${id}`,  temp.toFixed(1));
+  set(`gp_${id}`,  press.toFixed(2));
+  const tc = temp>=CFG.TARGET_TEMP?'var(--hot)':temp>50?'var(--warn)':'var(--cold)';
+  el(`gtb_${id}`).style.cssText = `width:${Math.min((temp/140)*100,100)}%;background:${tc}`;
+  el(`gpb_${id}`).style.width   = Math.min((press/3)*100,100)+'%';
+
+  if (ms.cycleStart) {
+    const ce = Math.floor((Date.now()-ms.cycleStart)/1000);
+    set(`hc_${id}`, Math.floor(ce/60)+'m'+pad(ce%60)+'s');
+  }
+
+  // ── History ────────────────────────────────
+  const now = new Date();
+  ms.tempHist.push(temp); ms.pressHist.push(press);
+  ms.timeHist.push(now.toTimeString().slice(0,8));
+  if (ms.tempHist.length > 60) { ms.tempHist.shift(); ms.pressHist.shift(); ms.timeHist.shift(); }
+
+  const mc = ms.miniChart;
+  if (mc) {
+    mc.data.labels = ms.timeHist;
+    mc.data.datasets[0].data = ms.tempHist;
+    mc.data.datasets[1].data = ms.tempHist.map(()=>CFG.TARGET_TEMP);
+    mc.update('none');
+  }
+
+  histData.push({
+    time: now.toLocaleString('id-ID'), machine:ms.name, machineId:id,
+    temp: temp.toFixed(1), press: press.toFixed(2), status,
+    holdingElapsed: ms.holdElapsed,
+    targetTemp: CFG.TARGET_TEMP, targetHold: CFG.HOLD_MINUTES,
+    sterilized: ms.achieved?'BERHASIL':(ms.failed?'GAGAL':'—')
+  });
+  if (histData.length > 6000) histData.shift();
+}
+
+/* ══════════════════════════════════════════════════════
+   STERIL LOG
+══════════════════════════════════════════════════════ */
+function logCycle(ms, temp, press, success) {
+  const n = new Date();
+  sterilLog.unshift({
+    time: n.toLocaleTimeString('id-ID'), date: n.toLocaleDateString('id-ID'),
+    machine: ms.name, machineId: ms.id,
+    peakTemp: (ms.tempPeak||temp).toFixed(1),
+    holdingMin: (ms.holdElapsed/60).toFixed(1),
+    press: press.toFixed(2),
+    result: success ? 'BERHASIL':'GAGAL'
+  });
+  if (sterilLog.length > 50) sterilLog.pop();
+  if (document.getElementById('tab-log').classList.contains('active')) renderSterilLog();
+}
+
+function renderSterilLog() {
+  const el2 = document.getElementById('sterilLog');
+  if (!sterilLog.length) {
+    el2.innerHTML='<div style="text-align:center;padding:28px;color:var(--text2);font-size:11px;letter-spacing:.1em">Belum ada log sterilisasi…</div>';
+    return;
+  }
+  el2.innerHTML = sterilLog.map(l=>`
+    <div class="log-row">
+      <div class="log-time">${l.date}<br>${l.time}</div>
+      <div class="log-machine" style="color:${MACHINES.find(m=>m.id===l.machineId)?.color||'#fff'}">${l.machine}</div>
+      <div class="log-meta">Peak: <strong style="color:var(--hot2)">${l.peakTemp}°C</strong> · Tekanan: <strong style="color:var(--cold)">${l.press} bar</strong></div>
+      <div class="log-dur">${l.holdingMin} mnt</div>
+      <div class="badge ${l.result==='BERHASIL'?'b-ok':'b-fail'}">${l.result}</div>
+    </div>`).join('');
+}
+
+/* ══════════════════════════════════════════════════════
+   ALERTS
+══════════════════════════════════════════════════════ */
+const ALERT_ICONS = {crit:'🔴',warn:'⚠',ok:'✅',info:'ℹ'};
+let lastAlertKey = '';
+function pushAlert(type, machId, msg) {
+  const key = type+machId+msg;
+  if (key === lastAlertKey) return; // dedupe rapid repeats
+  lastAlertKey = key;
+  const ts = new Date().toTimeString().slice(0,8);
+  alertLog.unshift({type, machId, msg, ts});
+  if (alertLog.length > 30) alertLog.pop();
+  renderAlerts();
+}
+function renderAlerts() {
+  document.getElementById('alertsList').innerHTML = alertLog.slice(0,10).map(a=>`
+    <div class="alert-item ${a.type}">
+      <span class="at-icon">${ALERT_ICONS[a.type]||'ℹ'}</span>
+      <span class="at-time">${a.ts}</span>
+      <span class="at-text">${a.msg}</span>
+    </div>`).join('');
+}
+
+/* ══════════════════════════════════════════════════════
+   BIG CHARTS
+══════════════════════════════════════════════════════ */
+let tempChart, pressChart;
+
+function initBigCharts() {
+  const commonOpts = (yLabel) => ({
+    responsive:true, maintainAspectRatio:false, animation:{duration:300},
+    plugins:{legend:{display:false}},
+    scales:{
+      x:{ ticks:{color:'#2d3d55',font:{size:9},maxTicksLimit:10,maxRotation:0}, grid:{color:'rgba(255,255,255,0.03)'} },
+      y:{ ticks:{color:'#2d3d55',font:{size:9}}, grid:{color:'rgba(255,255,255,0.04)'}, title:{display:true,text:yLabel,color:'#2d3d55',font:{size:9}} }
+    }
+  });
+
+  tempChart = new Chart(document.getElementById('tempChart').getContext('2d'), {
+    type:'line',
+    data:{ labels:[], datasets:[
+      {label:'Chamber 1',data:[],borderColor:'#ff4d1a',borderWidth:1.5,pointRadius:0,tension:.3,fill:false},
+      {label:'Chamber 2',data:[],borderColor:'#3ecfff',borderWidth:1.5,pointRadius:0,tension:.3,fill:false},
+      {label:'Chamber 3',data:[],borderColor:'#39ff85',borderWidth:1.5,pointRadius:0,tension:.3,fill:false},
+      {label:'119°C',data:[],borderColor:'rgba(232,255,71,0.4)',borderWidth:1,pointRadius:0,borderDash:[6,4]},
+    ]},
+    options: commonOpts('°C')
+  });
+
+  pressChart = new Chart(document.getElementById('pressChart').getContext('2d'), {
+    type:'line',
+    data:{ labels:[], datasets:[
+      {label:'Chamber 1',data:[],borderColor:'#ff4d1a',borderWidth:1.5,pointRadius:0,tension:.3,fill:false},
+      {label:'Chamber 2',data:[],borderColor:'#3ecfff',borderWidth:1.5,pointRadius:0,tension:.3,fill:false},
+      {label:'Chamber 3',data:[],borderColor:'#39ff85',borderWidth:1.5,pointRadius:0,tension:.3,fill:false},
+    ]},
+    options: commonOpts('bar')
+  });
+}
+
+function updateBigCharts() {
+  const n  = 40;
+  const lb = state[0].timeHist.slice(-n);
+  tempChart.data.labels   = lb;
+  pressChart.data.labels  = lb;
+  [0,1,2].forEach(i => {
+    tempChart.data.datasets[i].data  = state[i].tempHist.slice(-n);
+    pressChart.data.datasets[i].data = state[i].pressHist.slice(-n);
+  });
+  tempChart.data.datasets[3].data = lb.map(()=>CFG.TARGET_TEMP);
+  tempChart.update('none');
+  pressChart.update('none');
+}
+
+/* ══════════════════════════════════════════════════════
+   FILTER / HISTORY / TABLE
+══════════════════════════════════════════════════════ */
+function initDates() {
+  const today = new Date().toISOString().slice(0,10);
+  document.getElementById('fDateFrom').value = today;
+  document.getElementById('fDateTo').value   = today;
+}
+
+async function loadHistory() {
+  let filtered = [...histData];
+  const ch  = document.getElementById('fChamber').value;
+  const st  = document.getElementById('fStatus').value;
+  if (ch !== 'all') filtered = filtered.filter(d=>d.machineId==ch);
+  if (st !== 'all') {
+    if (st === 'sterilizing') filtered = filtered.filter(d=>d.status==='holding'||d.status==='sterilizing');
+    else filtered = filtered.filter(d=>d.status===st);
+  }
+
+  if (CFG.API_URL) {
+    try {
+      const p = new URLSearchParams({
+        action:'history', machine:ch, status:st,
+        dateFrom: document.getElementById('fDateFrom').value,
+        dateTo:   document.getElementById('fDateTo').value,
+        timeFrom: document.getElementById('fTimeFrom').value,
+        timeTo:   document.getElementById('fTimeTo').value,
+      });
+      const res  = await fetch(CFG.API_URL+'?'+p);
+      const json = await res.json();
+      if (json.success) filtered = json.data;
+    } catch(e) { console.warn('API unavailable, using local cache'); }
+  }
+
+  renderTable(filtered);
+  updateStats(filtered);
+  updateHistoryCharts(filtered);
+}
+
+function renderTable(data) {
+  const tbody = document.getElementById('tblBody');
+  if (!data.length) {
+    tbody.innerHTML='<tr><td colspan="10" style="text-align:center;color:var(--text2);padding:28px;font-family:var(--sans)">Tidak ada data dalam rentang filter</td></tr>';
+    document.getElementById('tblInfo').textContent='0 baris';
+    return;
+  }
+  const rows = data.slice(-500).reverse();
+  tbody.innerHTML = rows.map((d,i)=>`
+    <tr class="${d.status==='holding'?'hl':''}">
+      <td style="color:var(--text3)">${i+1}</td>
+      <td style="font-size:10px">${d.time}</td>
+      <td style="color:${MACHINES.find(m=>m.id==d.machineId)?.color||'#fff'};font-weight:700">${d.machine}</td>
+      <td style="color:${parseFloat(d.temp)>=CFG.TARGET_TEMP?'var(--hot2)':parseFloat(d.temp)>=50?'var(--warn)':'var(--cold)';};font-weight:700">${d.temp}</td>
+      <td style="color:var(--cold)">${d.press}</td>
+      <td><span class="badge ${d.status==='holding'?'b-hold':d.status==='heating'?'b-warn':d.status==='cooling'?'b-info':'b-ok'}">${d.status.toUpperCase()}</span></td>
+      <td>${d.holdingElapsed?Math.floor(d.holdingElapsed/60)+'m '+pad(d.holdingElapsed%60)+'s':'—'}</td>
+      <td>${d.targetTemp}°C</td>
+      <td>${d.targetHold} mnt</td>
+      <td><span class="badge ${d.sterilized==='BERHASIL'?'b-ok':d.sterilized==='GAGAL'?'b-fail':'b-info'}">${d.sterilized}</span></td>
+    </tr>`).join('');
+  document.getElementById('tblInfo').textContent = `${data.length.toLocaleString('id-ID')} baris`;
+}
+
+function updateStats(data) {
+  const ch = document.getElementById('fChamber').value;
+  const cyc = sterilLog.filter(l=>ch==='all'||l.machineId==ch);
+  const ok  = cyc.filter(l=>l.result==='BERHASIL').length;
+  const fail= cyc.filter(l=>l.result==='GAGAL').length;
+  const htemps = data.filter(d=>d.status==='holding').map(d=>parseFloat(d.temp));
+  const avg = htemps.length ? (htemps.reduce((a,b)=>a+b,0)/htemps.length).toFixed(1) : '—';
+  document.getElementById('statCycle').textContent = cyc.length;
+  document.getElementById('statOk').textContent    = ok;
+  document.getElementById('statFail').textContent  = fail;
+  document.getElementById('statAvgT').textContent  = avg;
+}
+
+function updateHistoryCharts(data) {
+  if (!data.length) return;
+  const labels = [...new Set(data.map(d=>d.time))].slice(-60);
+  const getTmp = (mid)=>labels.map(l=>{const f=data.find(d=>d.time===l&&d.machineId==mid);return f?parseFloat(f.temp):null});
+  const getPrs = (mid)=>labels.map(l=>{const f=data.find(d=>d.time===l&&d.machineId==mid);return f?parseFloat(f.press):null});
+  const lb = labels.map(l=>l.slice(11)||l);
+  tempChart.data.labels=lb; pressChart.data.labels=lb;
+  [1,2,3].forEach((mid,i)=>{
+    tempChart.data.datasets[i].data  = getTmp(mid);
+    pressChart.data.datasets[i].data = getPrs(mid);
+  });
+  tempChart.data.datasets[3].data = lb.map(()=>CFG.TARGET_TEMP);
+  tempChart.update(); pressChart.update();
+}
+
+function resetFilter() {
+  initDates();
+  document.getElementById('fChamber').value  = 'all';
+  document.getElementById('fStatus').value   = 'all';
+  document.getElementById('fTimeFrom').value = '00:00';
+  document.getElementById('fTimeTo').value   = '23:59';
+  loadHistory();
+}
+
+/* ══════════════════════════════════════════════════════
+   EXCEL EXPORT
+══════════════════════════════════════════════════════ */
+function exportExcel() {
+  const ch  = document.getElementById('fChamber').value;
+  const st  = document.getElementById('fStatus').value;
+  const df  = document.getElementById('fDateFrom').value;
+  const dt  = document.getElementById('fDateTo').value;
+
+  let filtered = histData.filter(d=>{
+    if (ch!=='all' && d.machineId!=ch) return false;
+    if (st!=='all') {
+      if (st==='sterilizing') return d.status==='holding'||d.status==='sterilizing';
+      return d.status===st;
+    }
+    return true;
+  });
+
+  if (!filtered.length) { alert('Tidak ada data untuk diekspor. Ubah filter terlebih dahulu.'); return; }
+
+  const wb = XLSX.utils.book_new();
+
+  // Sheet 1 — Detail
+  const wsData = [
+    ['RETORT MONITORING SYSTEM — DATA EXPORT'],
+    [`Chamber: ${ch==='all'?'Semua':'Chamber '+ch} | Periode: ${df} s/d ${dt} | Status: ${st==='all'?'Semua':st}`],
+    [`Target: Suhu ${CFG.TARGET_TEMP}°C selama ${CFG.HOLD_MINUTES} menit holding`],
+    [`Diekspor: ${new Date().toLocaleString('id-ID')}`],
+    [],
+    ['No','Waktu','Chamber','Suhu (°C)','Tekanan (bar)','Status','Holding Time','Target Suhu','Target Hold (mnt)','Hasil Sterilisasi'],
+    ...filtered.map((d,i)=>[
+      i+1, d.time, d.machine,
+      parseFloat(d.temp), parseFloat(d.press),
+      d.status.toUpperCase(),
+      d.holdingElapsed ? Math.floor(d.holdingElapsed/60)+'m '+pad(d.holdingElapsed%60)+'s' : '—',
+      d.targetTemp+'°C', d.targetHold, d.sterilized
+    ])
+  ];
+  const ws1 = XLSX.utils.aoa_to_sheet(wsData);
+  ws1['!cols'] = [{wch:5},{wch:22},{wch:12},{wch:12},{wch:14},{wch:14},{wch:14},{wch:12},{wch:18},{wch:16}];
+  XLSX.utils.book_append_sheet(wb, ws1, 'Data Sensor');
+
+  // Sheet 2 — Steril Log
+  const mf  = ch==='all'?null:parseInt(ch);
+  const logF= mf ? sterilLog.filter(l=>l.machineId===mf) : sterilLog;
+  const ws2 = XLSX.utils.aoa_to_sheet([
+    ['LOG STERILISASI'],
+    ['Chamber','Tanggal','Waktu','Suhu Peak (°C)','Tekanan (bar)','Holding Aktual (mnt)','Hasil'],
+    ...logF.map(l=>[l.machine,l.date,l.time,parseFloat(l.peakTemp),parseFloat(l.press),parseFloat(l.holdingMin),l.result])
+  ]);
+  ws2['!cols'] = [{wch:12},{wch:14},{wch:10},{wch:16},{wch:14},{wch:22},{wch:10}];
+  XLSX.utils.book_append_sheet(wb, ws2, 'Log Sterilisasi');
+
+  // Sheet 3 — Summary
+  const cyc = sterilLog.length, ok = sterilLog.filter(l=>l.result==='BERHASIL').length;
+  const ws3 = XLSX.utils.aoa_to_sheet([
+    ['RINGKASAN STERILISASI'],
+    [],
+    ['Parameter','Nilai'],
+    ['Total Cycle', cyc],
+    ['Berhasil', ok],
+    ['Tidak Tercapai', cyc-ok],
+    ['Success Rate', cyc>0?((ok/cyc)*100).toFixed(1)+'%':'—'],
+    ['Target Suhu', CFG.TARGET_TEMP+'°C'],
+    ['Target Holding', CFG.HOLD_MINUTES+' menit'],
+    ['Toleransi Suhu','±'+CFG.TEMP_TOLERANCE+'°C'],
+    ['Suhu Mulai Sterilisasi','>'+CFG.START_TEMP+'°C'],
+    ['Diekspor Pada', new Date().toLocaleString('id-ID')],
+  ]);
+  ws3['!cols'] = [{wch:30},{wch:20}];
+  XLSX.utils.book_append_sheet(wb, ws3, 'Summary');
+
+  XLSX.writeFile(wb, `RetortSys_${df}_${dt}_${new Date().toTimeString().slice(0,8).replace(/:/g,'')}.xlsx`);
+}
+
+/* ══════════════════════════════════════════════════════
+   TABS
+══════════════════════════════════════════════════════ */
+function switchTab(name, btn) {
+  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+  document.querySelectorAll('.tab-pane').forEach(t=>t.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById('tab-'+name).classList.add('active');
+  if (name==='table') loadHistory();
+  if (name==='log')   renderSterilLog();
+}
+
+/* ══════════════════════════════════════════════════════
+   SETTINGS MODAL
+══════════════════════════════════════════════════════ */
+function openSettings() {
+  document.getElementById('cfgApi').value      = CFG.API_URL;
+  document.getElementById('cfgInterval').value = CFG.INTERVAL/1000;
+  document.getElementById('modalOverlay').classList.add('open');
+}
+function closeModal() { document.getElementById('modalOverlay').classList.remove('open'); }
+function saveConfig() {
+  const url = document.getElementById('cfgApi').value.trim();
+  const sec = parseInt(document.getElementById('cfgInterval').value)||5;
+  CFG.API_URL  = url;
+  CFG.INTERVAL = sec*1000;
+  const dot = document.getElementById('dbDot'), lbl = document.getElementById('dbLabel');
+  if (url) { dot.className='db-dot ok'; lbl.textContent='MySQL Connected'; }
+  else     { dot.className='db-dot demo'; lbl.textContent='Mode Demo'; }
+  clearInterval(pollTimer);
+  pollTimer = setInterval(mainLoop, CFG.INTERVAL);
+  closeModal();
+}
+
+/* ══════════════════════════════════════════════════════
+   DEMO SIMULATION
+══════════════════════════════════════════════════════ */
+function simTemp(id, tick) {
+  const p = 600, t = tick % p;
+  if (t<60)   return 25+Math.random()*2;
+  if (t<180)  return 25+((t-60)/120)*95+(Math.random()-.5)*2;
+  if (t<300)  return 119+(Math.random()-.5)*1.2;
+  if (t<480)  return 119-((t-300)/180)*94+(Math.random()-.5)*2;
+  return 26+Math.random()*1.5;
+}
+function simPress(temp) {
+  if (temp<30)   return +(Math.random()*.08).toFixed(2);
+  if (temp<100)  return +((temp-30)/70*1.5+Math.random()*.04).toFixed(2);
+  return +(1.5+(temp-100)/19*.5+(Math.random()-.5)*.04).toFixed(2);
+}
+
+/* ══════════════════════════════════════════════════════
+   MAIN LOOP
+══════════════════════════════════════════════════════ */
+async function mainLoop() {
+  if (CFG.API_URL) {
+    try {
+      const res  = await fetch(CFG.API_URL+'?action=realtime');
+      const json = await res.json();
+      if (json.success && json.data) {
+        json.data.forEach((d,i) => {
+          if (i>=3) return;
+          updateMachine(state[i], {temp:parseFloat(d.temp), press:parseFloat(d.press)});
+        });
+        document.getElementById('dbDot').className='db-dot ok';
+        document.getElementById('dbLabel').textContent='MySQL Connected';
+      }
+    } catch(e) {
+      document.getElementById('dbDot').className='db-dot err';
+      document.getElementById('dbLabel').textContent='DB Error — Reconnecting…';
+    }
+  } else {
+    MACHINES.forEach((m,i) => {
+      demoTicks[i]++;
+      const temp = simTemp(m.id, demoTicks[i]);
+      updateMachine(state[i], {temp, press:simPress(temp)});
+    });
+  }
+  updateBigCharts();
+}
+
+/* ══════════════════════════════════════════════════════
+   HELPERS
+══════════════════════════════════════════════════════ */
+const el  = id => document.getElementById(id);
+const set = (id,v)=>{ const e=el(id); if(e) e.textContent=v; };
+const pad = n => String(Math.floor(n)).padStart(2,'0');
+function setBar(id, pct, cls) {
+  const e=el(id); if(!e) return;
+  e.style.width=Math.max(0,Math.min(100,pct))+'%';
+  e.className='prog-fill '+cls;
+}
+function setPct(id, pct) { set(id, Math.max(0,Math.min(100,pct)).toFixed(0)+'%'); }
+
+/* ══════════════════════════════════════════════════════
+   INIT
+══════════════════════════════════════════════════════ */
+function init() {
+  renderCards();
+  setTimeout(()=>{
+    initMiniCharts();
+    initBigCharts();
+    initDates();
+    pushAlert('info',0,'RetortSys aktif — Mode Demo (data simulasi)');
+    pushAlert('info',0,`Target: ${CFG.TARGET_TEMP}°C · Holding ${CFG.HOLD_MINUTES} menit · Alarm >122°C`);
+    mainLoop();
+    pollTimer = setInterval(mainLoop, CFG.INTERVAL);
+  }, 250);
+}
+document.addEventListener('DOMContentLoaded', init);
+</script>
+</body>
+</html>
